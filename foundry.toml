@@ -1,0 +1,6 @@
+[profile.default]
+solc = "0.8.30"
+optimizer = true
+
+[fmt]
+line_length = 140
