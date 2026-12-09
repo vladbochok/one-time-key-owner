@@ -152,16 +152,15 @@ contract OneTimeKeyOwnerForkTest is Test {
     /// @dev The signer signs off-chain with their next key; returns the call anyone can submit.
     function signWithNextKey(OneTimeKeyOwner owner, bytes32 structHash) internal returns (Call3 memory) {
         uint256 index = nextKey[owner]++;
-        bytes memory signature = sign(owner, index, structHash);
+        (uint8 v, bytes32 r, bytes32 s) = sign(owner, index, structHash);
         bytes32[] memory proof = KeyTree.proof(KeyTree.build(pool[owner]), index);
-        return Call3(address(owner), true, abi.encodeCall(OneTimeKeyOwner.approve, (structHash, signature, proof)));
+        return Call3(address(owner), true, abi.encodeCall(OneTimeKeyOwner.approve, (structHash, index, v, r, s, proof)));
     }
 
     /// @dev Key `index` signs the Safe's EIP-712 hash of `structHash`, as a hardware wallet signs typed data.
-    function sign(OneTimeKeyOwner owner, uint256 index, bytes32 structHash) internal view returns (bytes memory) {
+    function sign(OneTimeKeyOwner owner, uint256 index, bytes32 structHash) internal view returns (uint8, bytes32, bytes32) {
         bytes32 hash = keccak256(abi.encodePacked(bytes2(0x1901), Safe(address(owner.SAFE())).domainSeparator(), structHash));
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKeys[owner][index], hash);
-        return abi.encodePacked(r, s, v);
+        return vm.sign(privateKeys[owner][index], hash);
     }
 
     /// @dev Replaces each owner with a OneTimeKeyOwner, in one transaction that today's owners approve.
@@ -365,13 +364,13 @@ contract OneTimeKeyOwnerForkTest is Test {
     function test_usedKey_Reverts() public {
         execInOneGo(CHAIN_ADMIN_OWNER, address(ERA_CHAIN_ADMIN), abi.encodeCall(IChainAdmin.setUpgradeTimestamp, (31, 1_800_000_000)));
         OneTimeKeyOwner owner = OneTimeKeyOwner(CHAIN_ADMIN_OWNER.getOwners()[0]);
-        assertTrue(owner.isKeyUsed(pool[owner][0]));
+        assertTrue(owner.isKeyUsed(0));
 
         bytes32 structHash = keccak256("anything");
-        bytes memory signature = sign(owner, 0, structHash);
+        (uint8 v, bytes32 r, bytes32 s) = sign(owner, 0, structHash);
         bytes32[] memory proof = KeyTree.proof(KeyTree.build(pool[owner]), 0);
         vm.expectRevert(bytes("Key already used"));
-        owner.approve(structHash, signature, proof);
+        owner.approve(structHash, 0, v, r, s, proof);
     }
 
     function test_frontRunApprovals_DoNoHarm() public {
@@ -401,7 +400,7 @@ contract OneTimeKeyOwnerForkTest is Test {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(stranger, hash);
         bytes32[] memory proof = KeyTree.proof(KeyTree.build(pool[owner]), 0);
         vm.expectRevert(bytes("Key not in pool"));
-        owner.approve(structHash, abi.encodePacked(r, s, v), proof);
+        owner.approve(structHash, 0, v, r, s, proof);
     }
 
     function test_forgedSignature_CantBurnKey() public {
@@ -419,8 +418,8 @@ contract OneTimeKeyOwnerForkTest is Test {
         keys[0] = victim;
         OneTimeKeyOwner owner = new OneTimeKeyOwner(CHAIN_ADMIN_OWNER, KeyTree.root(KeyTree.build(keys)));
         vm.expectRevert(bytes("Key not in pool"));
-        owner.approve(forgedHash, abi.encodePacked(r, s, uint8(27)), new bytes32[](0));
-        assertFalse(owner.isKeyUsed(victim));
+        owner.approve(forgedHash, 0, 27, r, s, new bytes32[](0));
+        assertFalse(owner.isKeyUsed(0));
     }
 
     function test_failedExecution_StillBurnsKeys() public {
@@ -436,7 +435,7 @@ contract OneTimeKeyOwnerForkTest is Test {
         address[] memory approvers = firstOwners(CHAIN_ADMIN_OWNER);
         for (uint256 i = 0; i < approvers.length; ++i) {
             OneTimeKeyOwner owner = OneTimeKeyOwner(approvers[i]);
-            assertTrue(owner.isKeyUsed(pool[owner][0]), "key burned");
+            assertTrue(owner.isKeyUsed(0), "key burned");
             assertEq(CHAIN_ADMIN_OWNER.approvedHashes(address(owner), hash), 1, "approval kept");
         }
     }
