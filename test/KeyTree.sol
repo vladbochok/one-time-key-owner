@@ -2,8 +2,7 @@
 pragma solidity 0.8.28;
 
 /// @title KeyTree
-/// @notice The tree `StandardMerkleTree.of(keys.map((k, i) => [i, k]), ["uint256", "address"])` of OpenZeppelin's
-/// merkle-tree package.
+/// @notice The tree `StandardMerkleTree.of(keys.map((k) => [k]), ["address"])` of OpenZeppelin's merkle-tree package.
 /// @dev Test helper. Leaves are sorted by hash and stored in a flat array, root first.
 library KeyTree {
     struct Tree {
@@ -17,7 +16,7 @@ library KeyTree {
         bytes32[] memory leaves = new bytes32[](n);
         uint256[] memory order = new uint256[](n);
         for (uint256 i = 0; i < n; ++i) {
-            leaves[i] = keccak256(bytes.concat(keccak256(abi.encode(i, keys[i]))));
+            leaves[i] = keccak256(bytes.concat(keccak256(abi.encode(keys[i]))));
             order[i] = i;
         }
         for (uint256 i = 1; i < n; ++i) {

@@ -13,7 +13,7 @@ An Ethereum address hides its public key until the key signs. An attacker who ca
 3. The Safe swaps the signer's address for that contract, in an ordinary owner swap signed by today's owners in Safe{Wallet}. Nothing else changes: same Safe version, threshold and fallback handler, and no guard.
 4. For each Safe transaction, every signer signs its hash with their next unused key, as EIP-712 typed data. That is the same hash Safe{Wallet} shows and signers check today. They send the signature and the key's Merkle proof to whoever executes.
 5. The executor submits everything in one transaction, for example with Multicall3's `aggregate3`:
-   - `owner.approve(structHash, index, v, r, s, proof)` for each signer, where `structHash` is the EIP-712 struct hash of the `SafeTx` and `index` is the key's position in the pool. The contract computes the Safe transaction hash from it, checks the signature, burns the key and calls `safe.approveHash(safeTxHash)`;
+   - `owner.approve(structHash, v, r, s, proof)` for each signer, where `structHash` is the EIP-712 struct hash of the `SafeTx`. The contract computes the Safe transaction hash from it, checks the signature, burns the key and calls `safe.approveHash(safeTxHash)`;
    - then `safe.execTransaction(...)` with approved-hash signatures. That is `abi.encodePacked(uint256(uint160(owner)), uint256(0), uint8(1))` for each approving owner, sorted by owner address.
 
 Contracts that check a Safe through EIP-1271, such as a security council, work the same way. The keys sign the Safe's message hash for the council's digest, `safe.getMessageHash(abi.encode(digest))`, and are submitted with the struct hash of that `SafeMessage`. The same transaction then calls the council with approved-hash signatures for each member Safe. Safe's stock CompatibilityFallbackHandler accepts them.
@@ -22,14 +22,14 @@ The root and proofs come from OpenZeppelin's merkle-tree package:
 
 ```js
 import { StandardMerkleTree } from "@openzeppelin/merkle-tree";
-const tree = StandardMerkleTree.of(keys.map((k, i) => [i, k]), ["uint256", "address"]);
+const tree = StandardMerkleTree.of(keys.map((k) => [k]), ["address"]);
 tree.root;        // constructor argument
 tree.getProof(i); // proof for key i
 ```
 
 ## Properties
 
-- A key is burned in the transaction that carries its signature. Used keys are a bitmap by pool index, 256 to a storage slot.
+- A key is burned in the transaction that carries its signature.
 - The contract computes the hash it checks from the Safe's domain and the struct hash, never takes it as given. Anyone who has seen one signature knows the key's public key and can make signatures that recover to it for hashes they can't choose; a hash taken as given would let them burn keys with those.
 - Anyone can submit a signature, and keys need no ETH. A signer can also submit their own approval right away.
 - If approvals are submitted with `allowFailure`, a failed execution still burns the keys and keeps the approvals, so the transaction can be retried without new signatures.
@@ -46,7 +46,7 @@ tree.getProof(i); // proof for key i
 
 ## Cost
 
-About 40k gas per approval, 27k of which is Safe's own `approveHash`. The first key of every 256 costs 57k, because it opens a new bitmap slot. A 4-of-7 Safe transaction with four approvals uses about 265k gas, before the transaction's base and calldata costs. Calldata adds about 7k per approval with a 256-key pool, and about 0.5k less for each halving of the pool.
+About 57k gas per approval: 27k is Safe's own `approveHash` and 22k records the used key. A 4-of-7 Safe transaction with four approvals uses about 330k gas, before the transaction's base and calldata costs. Calldata adds about 7k per approval with a 256-key pool, and about 0.5k less for each halving of the pool.
 
 ## Limits
 
