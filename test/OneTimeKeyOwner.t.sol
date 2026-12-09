@@ -2,9 +2,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {OneTimeKeyOwner} from "contracts/OneTimeKeyOwner.sol";
-import {KeyAlreadyUsed, KeyNotInPool} from "contracts/OneTimeKeyOwnerErrors.sol";
-import {ISafe} from "contracts/interfaces/ISafe.sol";
+import {ISafe, KeyAlreadyUsed, KeyNotInPool, OneTimeKeyOwner} from "contracts/OneTimeKeyOwner.sol";
 
 import {KeyTree} from "./KeyTree.sol";
 

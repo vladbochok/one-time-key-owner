@@ -2,9 +2,27 @@
 
 pragma solidity 0.8.28;
 
-import {DomainSeparatorMismatch, InvalidSignature, KeyAlreadyUsed, KeyNotInPool} from "./OneTimeKeyOwnerErrors.sol";
-import {IOneTimeKeyOwner} from "./interfaces/IOneTimeKeyOwner.sol";
-import {ISafe} from "./interfaces/ISafe.sol";
+// 0x30bba1b8
+error DomainSeparatorMismatch(bytes32 expected, bytes32 actual);
+// 0x8baa579f
+error InvalidSignature();
+// 0xc3004dfb
+error KeyAlreadyUsed(uint256 index);
+// 0x2b79887c
+error KeyNotInPool(uint256 index, address key);
+
+/// @title The part of the Safe interface that `OneTimeKeyOwner` uses
+/// @author Matter Labs
+/// @custom:security-contact security@matterlabs.dev
+/// @dev Matches Safe 1.3.0 and later.
+interface ISafe {
+    /// @notice Marks `_hashToApprove` as approved by the caller, which must be an owner of the Safe.
+    /// @param _hashToApprove The Safe transaction or message hash to approve.
+    function approveHash(bytes32 _hashToApprove) external;
+
+    /// @notice Returns the EIP-712 domain separator of the Safe.
+    function domainSeparator() external view returns (bytes32);
+}
 
 /// @title OneTimeKeyOwner
 /// @author Matter Labs
@@ -17,7 +35,7 @@ import {ISafe} from "./interfaces/ISafe.sol";
 /// approvals and the Safe call can go in one transaction.
 /// @dev The contract has no `isValidSignature` and no fallback function, so its approvals exist only on-chain, where
 /// keys burn.
-contract OneTimeKeyOwner is IOneTimeKeyOwner {
+contract OneTimeKeyOwner {
     /// @dev The EIP-712 domain typehash of Safe 1.3.0 and later:
     /// `keccak256("EIP712Domain(uint256 chainId,address verifyingContract)")`.
     bytes32 internal constant SAFE_DOMAIN_TYPEHASH = 0x47e79534a245952e8b16893a336b85a3d9ea9fa8c573f3d803afb92a79469218;
@@ -30,6 +48,9 @@ contract OneTimeKeyOwner is IOneTimeKeyOwner {
 
     /// @notice Bit `index % 256` of word `index / 256` is set once key `index` of the pool is used.
     mapping(uint256 word => uint256 bits) public usedKeys;
+
+    /// @notice Emitted when key `index` of the pool is burned to approve `hash` on the Safe.
+    event KeyUsed(uint256 indexed index, bytes32 indexed hash);
 
     /// @param _safe The Safe this contract will be an owner of.
     /// @param _keysRoot The Merkle root of the pool of keys.
@@ -45,7 +66,19 @@ contract OneTimeKeyOwner is IOneTimeKeyOwner {
         }
     }
 
-    /// @inheritdoc IOneTimeKeyOwner
+    /// @notice Approves on the Safe the EIP-712 hash of `_structHash`, signed by key `_index` of the pool, and burns
+    /// the key.
+    /// @param _structHash The EIP-712 struct hash of a `SafeTx`, or of a `SafeMessage` for EIP-1271. The key signs the
+    /// full hash, the same one Safe{Wallet} shows.
+    /// @param _index The position of the key in the pool.
+    /// @param _v The `v` value of the key's signature.
+    /// @param _r The `r` value of the key's signature.
+    /// @param _s The `s` value of the key's signature.
+    /// @param _proof The Merkle proof of the key's leaf in the pool.
+    /// @dev The hash is computed here and never taken from the caller. Anyone who knows a key's public key can make
+    /// signatures that recover to it for hashes they can't choose, and could burn the key with them if a hash were
+    /// accepted as given.
+    /// @dev The function has no access control: anyone can submit a signature.
     function approve(
         bytes32 _structHash,
         uint256 _index,
@@ -84,7 +117,8 @@ contract OneTimeKeyOwner is IOneTimeKeyOwner {
         SAFE.approveHash(hash);
     }
 
-    /// @inheritdoc IOneTimeKeyOwner
+    /// @notice Returns whether key `_index` of the pool was used.
+    /// @param _index The position of the key in the pool.
     function isKeyUsed(uint256 _index) external view returns (bool) {
         return usedKeys[_index >> 8] & (1 << (_index & 0xff)) != 0;
     }
