@@ -1,6 +1,6 @@
 # one-time-key-owner
 
-A Safe owner that approves each Safe transaction with a new key and burns that key. It is one contract of about 30 lines and changes nothing in Safe itself.
+A Safe owner that approves each Safe transaction with a new key and burns that key. It is one contract of about 40 lines and changes nothing in Safe itself. Signatures are collected off-chain and submitted with the transaction in one go.
 
 ## Why
 
@@ -8,13 +8,15 @@ An Ethereum address hides its public key until the key signs. An attacker who ca
 
 ## How it works
 
-1. Each signer derives a pool of addresses (say 256) on a hardware wallet and publishes the pool's Merkle root.
-2. Anyone deploys `OneTimeKeyOwner(root)` for that signer.
+1. Each signer derives a pool of keys (say 256) on a hardware wallet and publishes the Merkle root of their addresses.
+2. Anyone deploys `OneTimeKeyOwner(safe, root)` for that signer and Safe.
 3. The Safe swaps the signer's address for that contract, in an ordinary owner swap signed by today's owners in Safe{Wallet}. Nothing else changes: same Safe version, threshold and fallback handler, and no guard.
-4. To approve a Safe transaction, the signer's next unused key calls `approveHash(safe, safeTxHash, proof)` from its own address. The contract burns the key and calls `safe.approveHash(safeTxHash)`.
-5. Once enough owners have approved, anyone executes the transaction with approved-hash signatures. That is `abi.encodePacked(uint256(uint160(owner)), uint256(0), uint8(1))` for each approving owner, sorted by owner address.
+4. For each Safe transaction, every signer signs its hash with their next unused key, as EIP-712 typed data. That is the same hash Safe{Wallet} shows and signers check today. They send the signature and the key's Merkle proof to whoever executes.
+5. The executor submits everything in one transaction, for example with Multicall3's `aggregate3`:
+   - `owner.approveHash(safeTxHash, signature, proof)` for each signer, which burns the key and calls `safe.approveHash(safeTxHash)`;
+   - then `safe.execTransaction(...)` with approved-hash signatures. That is `abi.encodePacked(uint256(uint160(owner)), uint256(0), uint8(1))` for each approving owner, sorted by owner address.
 
-Contracts that check a Safe through EIP-1271, such as a security council, work the same way. The keys approve the Safe's message hash, `safe.getMessageHash(abi.encode(digest))`, and the caller passes the same approved-hash signatures. Safe's stock CompatibilityFallbackHandler accepts them.
+Contracts that check a Safe through EIP-1271, such as a security council, work the same way. The keys sign the Safe's message hash, `safe.getMessageHash(abi.encode(digest))`, and the same transaction submits their approvals and then calls the council with approved-hash signatures for each member Safe. Safe's stock CompatibilityFallbackHandler accepts them.
 
 The root and proofs come from OpenZeppelin's merkle-tree package:
 
@@ -27,22 +29,27 @@ tree.getProof(i); // proof for key i
 
 ## Properties
 
-- A key reveals its public key only in its approval transaction, which burns it.
-- An abandoned Safe transaction leaves only burned keys, so there is nothing to revoke.
-- One contract can own several Safes, and a key used on one is used on all.
-- The contract has no `isValidSignature` and no fallback function, so off-chain signatures from it always fail.
+- A key is burned in the transaction that carries its signature.
+- Anyone can submit a signature, and keys need no ETH. A signer can also submit their own approval right away.
+- If approvals are submitted with `allowFailure`, a failed execution still burns the keys and keeps the approvals, so the transaction can be retried without new signatures.
+- Leftover signatures from an abandoned transaction can be submitted later, which burns their keys.
+- The contract has no `isValidSignature` and no fallback function, so this owner's approvals exist only on-chain, where keys burn.
 - It relies only on Safe's `approveHash` and approved-hash signatures, which every Safe from 1.3.0 on has.
 
 ## Operating it
 
-- Send approvals through a private RPC, so a key's public key doesn't show in the public mempool before the key is burned.
+- A key is exposed from the moment its signature is shared until the transaction lands. Collect signatures privately, not through Safe's Transaction Service, and submit through a private RPC.
+- Each owner contract serves one Safe. Give each Safe its own pool, for example a separate derivation range, so no key sits in two pools.
 - Derive keys on an offline machine, because the hardware wallet hands each public key to the computer. Don't open the seed in wallet apps that list accounts.
-- Each key needs a little ETH for its approval, which costs about 105k gas.
 - Keep the Safe free of modules, which act without owners, and monitor changes to owners, modules and the guard.
+
+## Cost
+
+About 60k gas per approval. A 4-of-7 Safe transaction with four approvals uses about 350k gas, before the transaction's base and calldata costs.
 
 ## Limits
 
-It is still ECDSA: an attacker who recovers a key before its approval lands can use it. Not audited.
+It is still ECDSA: an attacker who recovers a key before its transaction lands can use it. Not audited.
 
 ## Tests
 
@@ -55,5 +62,8 @@ On a mainnet fork, the tests give every owner of the 10 ZKsync governance Safes 
 - check that only the owners changed, and that the old keys can't approve;
 - soft-freeze the protocol through the Security Council with 3 member Safes;
 - run an emergency upgrade through the Emergency Upgrade Board with 6 members and the ZK Foundation;
-- act on the Era Chain Admin, and refuse a used key;
-- refuse off-chain signatures, keys outside the pool, and a key reused on a second Safe.
+- act twice on the Era Chain Admin with fresh keys;
+- burn the keys even when the Safe transaction fails;
+- refuse a used key, a key outside the pool, and signatures that were never submitted.
+
+Each governance action, approvals included, is one transaction.
