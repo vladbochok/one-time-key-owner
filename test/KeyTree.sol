@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity 0.8.28;
 
-/**
- * @title KeyTree - The tree `StandardMerkleTree.of(keys.map((k, i) => [i, k]), ["uint256", "address"])` of OpenZeppelin's merkle-tree package.
- * @dev Test helper. Leaves are sorted by hash and stored in a flat array, root first.
- */
+/// @title KeyTree
+/// @notice The tree `StandardMerkleTree.of(keys.map((k, i) => [i, k]), ["uint256", "address"])` of OpenZeppelin's
+/// merkle-tree package.
+/// @dev Test helper. Leaves are sorted by hash and stored in a flat array, root first.
 library KeyTree {
     struct Tree {
         bytes32[] nodes;

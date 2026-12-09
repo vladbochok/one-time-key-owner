@@ -1,6 +1,6 @@
 # one-time-key-owner
 
-A Safe owner that approves each Safe transaction with a new key and burns that key. It is one contract of about 40 lines and changes nothing in Safe itself. Signatures are collected off-chain and submitted with the transaction in one go.
+A Safe owner that approves each Safe transaction with a new key and burns that key. It is one contract of about 60 lines, `contracts/OneTimeKeyOwner.sol`, and changes nothing in Safe itself. Signatures are collected off-chain and submitted with the transaction in one go.
 
 ## Why
 
