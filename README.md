@@ -8,7 +8,7 @@ An Ethereum address hides its public key until the key signs. An attacker who ca
 
 ## How it works
 
-1. Each signer derives a pool of keys (say 256) on a hardware wallet and publishes the Merkle root of their addresses.
+1. Each signer derives a pool of keys on a hardware wallet and publishes the Merkle root of their addresses (see [Making a pool](#making-a-pool)).
 2. Anyone deploys `OneTimeKeyOwner(safe, root)` for that signer and Safe.
 3. The Safe swaps the signer's address for that contract, in an ordinary owner swap signed by today's owners in Safe{Wallet}. Nothing else changes: same Safe version, threshold and fallback handler, and no guard.
 4. For each Safe transaction, every signer signs its hash with their next unused key, as EIP-712 typed data. That is the same hash Safe{Wallet} shows and signers check today. They send the signature and the key's Merkle proof to whoever executes.
@@ -37,11 +37,24 @@ tree.getProof(i); // proof for key i
 - The contract has no `isValidSignature` and no fallback function, so this owner's approvals exist only on-chain, where keys burn.
 - It relies only on Safe's `approveHash` and approved-hash signatures, which every Safe from 1.3.0 on has.
 
+## Making a pool
+
+`scripts/pool.mjs` reads the public key and chain code of `m/44'/60'/<account>'/0` from a Ledger or Trezor once and derives the addresses `m/44'/60'/<account>'/0/<index>` from them. 65536 keys take about 30 seconds.
+
+```sh
+cd scripts && npm ci
+node pool.mjs --ledger --account 42   # or --trezor (needs trezorctl: pip install trezor)
+```
+
+It checks three of the addresses against the device, prints the root and writes `pool-42.json`, which holds the addresses and the tree. `StandardMerkleTree.load(json).getProof(i)` gives the proof for key `i`, which signs with `m/44'/60'/42'/0/i`. Use a separate account, from 1 to 100, for each Safe. Trezor refuses higher accounts, and wallet apps read account 0.
+
+The public key and chain code reveal every key's public key, so they must not reach an online machine. The script doesn't save them.
+
 ## Operating it
 
 - A key is exposed from the moment its signature is shared until the transaction lands. Collect signatures privately, not through Safe's Transaction Service, and submit through a private RPC.
 - Each owner contract serves one Safe. Give each Safe its own pool, for example a separate derivation range, so no key sits in two pools.
-- Derive keys on an offline machine, because the hardware wallet hands each public key to the computer. Don't open the seed in wallet apps that list accounts.
+- Make the pool on an offline machine, and never open its account in wallet apps. Any software on a machine the unlocked device is plugged into can read the pool's public keys.
 - Keep the Safe free of modules, which act without owners, and monitor changes to owners, modules and the guard.
 
 ## Cost

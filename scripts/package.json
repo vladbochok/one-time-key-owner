@@ -1,0 +1,12 @@
+{
+  "name": "one-time-key-owner-scripts",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@ledgerhq/hw-transport-node-hid-noevents": "6.36.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0",
+    "@openzeppelin/merkle-tree": "1.0.8",
+    "@scure/bip32": "2.4.0"
+  }
+}
