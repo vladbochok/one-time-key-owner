@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
-pragma solidity 0.8.28;
+pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {ISafe, KeyAlreadyUsed, KeyNotInPool, OneTimeKeyOwner} from "contracts/OneTimeKeyOwner.sol";
-
+import {ISafe, OneTimeKeyOwner} from "../src/OneTimeKeyOwner.sol";
 import {KeyTree} from "./KeyTree.sol";
 
 interface Safe is ISafe {
@@ -74,12 +73,8 @@ interface ISecurityCouncil {
 }
 
 interface IEmergencyUpgradeBoard {
-    function executeEmergencyUpgrade(
-        Call[] calldata calls,
-        bytes32 salt,
-        bytes calldata scSignatures,
-        bytes calldata zkfSignatures
-    ) external;
+    function executeEmergencyUpgrade(Call[] calldata calls, bytes32 salt, bytes calldata scSignatures, bytes calldata zkfSignatures)
+        external;
 }
 
 interface IProtocolUpgradeHandler {
@@ -92,11 +87,12 @@ interface IChainAdmin {
     function protocolVersionToUpgradeTimestamp(uint256 protocolVersion) external view returns (uint256);
 }
 
-/// @notice Fork tests for OneTimeKeyOwner.
-/// @dev On a mainnet fork, gives every owner of the 10 ZKsync governance Safes on Ethereum a OneTimeKeyOwner, then
-/// drives the real Security Council, Emergency Upgrade Board and Era Chain Admin with one-time keys. Signatures are
-/// collected off-chain and submitted with the action in one Multicall3 transaction. The Safes stay as they are (1.3.0
-/// and 1.5.0); only their owners change. Needs MAINNET_RPC (an archive node); skipped without it.
+/**
+ * @dev On a mainnet fork, gives every owner of the 10 ZKsync governance Safes on Ethereum a OneTimeKeyOwner, then drives the
+ *      real Security Council, Emergency Upgrade Board and Era Chain Admin with one-time keys. Signatures are collected off-chain
+ *      and submitted with the action in one Multicall3 transaction. The Safes stay as they are (1.3.0 and 1.5.0); only their
+ *      owners change. Needs MAINNET_RPC (an archive node); skipped without it.
+ */
 contract OneTimeKeyOwnerForkTest is Test {
     uint256 internal constant FORK_BLOCK = 26_556_705;
     uint256 internal constant POOL_SIZE = 16;
@@ -112,8 +108,7 @@ contract OneTimeKeyOwnerForkTest is Test {
     bytes32 internal constant SAFE_MSG_TYPEHASH = 0x60b3cbf8b4a223d68d641b3b6ddf9a298e7f33710cf3d3a9d1146b5a6150fbca;
 
     ISecurityCouncil internal constant SECURITY_COUNCIL = ISecurityCouncil(0x29D2e773A31C07D375c50F0110422832bd044d08);
-    IEmergencyUpgradeBoard internal constant EMERGENCY_UPGRADE_BOARD =
-        IEmergencyUpgradeBoard(0x3DBD9c38cc4A0D380fE9E32ACE0D2b147aD29FF1);
+    IEmergencyUpgradeBoard internal constant EMERGENCY_UPGRADE_BOARD = IEmergencyUpgradeBoard(0x3DBD9c38cc4A0D380fE9E32ACE0D2b147aD29FF1);
     IProtocolUpgradeHandler internal constant PROTOCOL_UPGRADE_HANDLER =
         IProtocolUpgradeHandler(0xE30Dca3047B37dc7d88849dE4A4Dc07937ad5Ab3);
     Safe internal constant ZK_FOUNDATION = Safe(0xbC1653bd3829dfEc575AfC3816D4899cd103B51c);
@@ -140,7 +135,7 @@ contract OneTimeKeyOwnerForkTest is Test {
         }
     }
 
-    // ============ Signers ============
+    // --- Signers ---
 
     /// @dev Stands in for a signer who derives `POOL_SIZE` keys on a hardware wallet and publishes the root of their addresses.
     function newKeyOwner(Safe safe, string memory label) internal returns (OneTimeKeyOwner owner) {
@@ -157,21 +152,16 @@ contract OneTimeKeyOwnerForkTest is Test {
     /// @dev The signer signs off-chain with their next key; returns the call anyone can submit.
     function signWithNextKey(OneTimeKeyOwner owner, bytes32 structHash) internal returns (Call3 memory) {
         uint256 index = nextKey[owner]++;
-        (uint8 v, bytes32 r, bytes32 s) = sign(owner, index, structHash);
+        bytes memory signature = sign(owner, index, structHash);
         bytes32[] memory proof = KeyTree.proof(KeyTree.build(pool[owner]), index);
-        return Call3(address(owner), true, abi.encodeCall(OneTimeKeyOwner.approve, (structHash, v, r, s, proof)));
+        return Call3(address(owner), true, abi.encodeCall(OneTimeKeyOwner.approve, (structHash, signature, proof)));
     }
 
     /// @dev Key `index` signs the Safe's EIP-712 hash of `structHash`, as a hardware wallet signs typed data.
-    function sign(
-        OneTimeKeyOwner owner,
-        uint256 index,
-        bytes32 structHash
-    ) internal view returns (uint8, bytes32, bytes32) {
-        bytes32 hash = keccak256(
-            abi.encodePacked(bytes2(0x1901), Safe(address(owner.SAFE())).domainSeparator(), structHash)
-        );
-        return vm.sign(privateKeys[owner][index], hash);
+    function sign(OneTimeKeyOwner owner, uint256 index, bytes32 structHash) internal view returns (bytes memory) {
+        bytes32 hash = keccak256(abi.encodePacked(bytes2(0x1901), Safe(address(owner.SAFE())).domainSeparator(), structHash));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKeys[owner][index], hash);
+        return abi.encodePacked(r, s, v);
     }
 
     /// @dev Replaces each owner with a OneTimeKeyOwner, in one transaction that today's owners approve.
@@ -199,23 +189,16 @@ contract OneTimeKeyOwnerForkTest is Test {
             vm.prank(current[i]);
             safe.approveHash(hash);
         }
-        safe.execTransaction(
-            MULTI_SEND_CALL_ONLY, 0, data, DELEGATECALL, 0, 0, 0, address(0), address(0), approvedSignatures(approvers)
-        );
+        safe.execTransaction(MULTI_SEND_CALL_ONLY, 0, data, DELEGATECALL, 0, 0, 0, address(0), address(0), approvedSignatures(approvers));
     }
 
-    // ============ Safe transactions and messages ============
+    // --- Safe transactions and messages ---
 
     function safeTxHash(Safe safe, address to, bytes memory data, uint8 operation) internal view returns (bytes32) {
         return safe.getTransactionHash(to, 0, data, operation, 0, 0, 0, address(0), address(0), safe.nonce());
     }
 
-    function safeTxStructHash(
-        Safe safe,
-        address to,
-        bytes memory data,
-        uint8 operation
-    ) internal view returns (bytes32) {
+    function safeTxStructHash(Safe safe, address to, bytes memory data, uint8 operation) internal view returns (bytes32) {
         return keccak256(
             abi.encode(
                 SAFE_TX_TYPEHASH,
@@ -274,16 +257,12 @@ contract OneTimeKeyOwnerForkTest is Test {
         signatures = approvedSignatures(approvers);
     }
 
-    function execCall(
-        Safe safe,
-        address to,
-        bytes memory data,
-        bytes memory signatures,
-        bool allowFailure
-    ) internal pure returns (Call3 memory) {
-        bytes memory exec = abi.encodeCall(
-            Safe.execTransaction, (to, 0, data, CALL, 0, 0, 0, address(0), address(0), signatures)
-        );
+    function execCall(Safe safe, address to, bytes memory data, bytes memory signatures, bool allowFailure)
+        internal
+        pure
+        returns (Call3 memory)
+    {
+        bytes memory exec = abi.encodeCall(Safe.execTransaction, (to, 0, data, CALL, 0, 0, 0, address(0), address(0), signatures));
         return Call3(address(safe), allowFailure, exec);
     }
 
@@ -308,7 +287,7 @@ contract OneTimeKeyOwnerForkTest is Test {
         }
     }
 
-    // ============ Governance ============
+    // --- Governance ---
 
     function governanceSafes() internal view returns (Safe[] memory safes) {
         safes = new Safe[](COUNCIL_SIZE + 2);
@@ -320,10 +299,10 @@ contract OneTimeKeyOwnerForkTest is Test {
     }
 
     /// @dev Off-chain approvals of `digest` by member Safes `[0, count)` of the Council, for its EIP-1271 checks.
-    function councilApprovals(
-        bytes32 digest,
-        uint256 count
-    ) internal returns (Call3[] memory calls, address[] memory members, bytes[] memory signatures) {
+    function councilApprovals(bytes32 digest, uint256 count)
+        internal
+        returns (Call3[] memory calls, address[] memory members, bytes[] memory signatures)
+    {
         members = new address[](count);
         signatures = new bytes[](count);
         for (uint256 i = 0; i < count; ++i) {
@@ -334,11 +313,7 @@ contract OneTimeKeyOwnerForkTest is Test {
         }
     }
 
-    function typedDataHash(
-        string memory name,
-        address verifyingContract,
-        bytes32 structHash
-    ) internal view returns (bytes32) {
+    function typedDataHash(string memory name, address verifyingContract, bytes32 structHash) internal view returns (bytes32) {
         bytes32 domainSeparator = keccak256(
             abi.encode(
                 keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)"),
@@ -353,18 +328,14 @@ contract OneTimeKeyOwnerForkTest is Test {
 
     function softFreezeDigest(uint256 validUntil) internal view returns (bytes32) {
         bytes32 structHash = keccak256(
-            abi.encode(
-                keccak256("SoftFreeze(uint256 nonce,uint256 validUntil)"),
-                SECURITY_COUNCIL.softFreezeNonce(),
-                validUntil
-            )
+            abi.encode(keccak256("SoftFreeze(uint256 nonce,uint256 validUntil)"), SECURITY_COUNCIL.softFreezeNonce(), validUntil)
         );
         return typedDataHash("SecurityCouncil", address(SECURITY_COUNCIL), structHash);
     }
 
-    // ============ Tests ============
+    // --- Tests ---
 
-    function test_migration_changesOnlyTheOwners() public {
+    function test_migration_ChangesOnlyTheOwners() public {
         Safe[] memory safes = governanceSafes();
         for (uint256 s = 0; s < safes.length; ++s) {
             Safe safe = safes[s];
@@ -382,40 +353,28 @@ contract OneTimeKeyOwnerForkTest is Test {
         }
     }
 
-    function test_chainAdminOwner_actsInOneTransaction() public {
-        execInOneGo(
-            CHAIN_ADMIN_OWNER,
-            address(ERA_CHAIN_ADMIN),
-            abi.encodeCall(IChainAdmin.setUpgradeTimestamp, (31, 1_800_000_000))
-        );
+    function test_chainAdminOwner_ActsInOneTransaction() public {
+        execInOneGo(CHAIN_ADMIN_OWNER, address(ERA_CHAIN_ADMIN), abi.encodeCall(IChainAdmin.setUpgradeTimestamp, (31, 1_800_000_000)));
         assertEq(ERA_CHAIN_ADMIN.protocolVersionToUpgradeTimestamp(31), 1_800_000_000);
 
         // The next keys act again; the used ones can't.
-        execInOneGo(
-            CHAIN_ADMIN_OWNER,
-            address(ERA_CHAIN_ADMIN),
-            abi.encodeCall(IChainAdmin.setUpgradeTimestamp, (31, 1_900_000_000))
-        );
+        execInOneGo(CHAIN_ADMIN_OWNER, address(ERA_CHAIN_ADMIN), abi.encodeCall(IChainAdmin.setUpgradeTimestamp, (31, 1_900_000_000)));
         assertEq(ERA_CHAIN_ADMIN.protocolVersionToUpgradeTimestamp(31), 1_900_000_000);
     }
 
-    function test_RevertWhen_KeyAlreadyUsed() public {
-        execInOneGo(
-            CHAIN_ADMIN_OWNER,
-            address(ERA_CHAIN_ADMIN),
-            abi.encodeCall(IChainAdmin.setUpgradeTimestamp, (31, 1_800_000_000))
-        );
+    function test_usedKey_Reverts() public {
+        execInOneGo(CHAIN_ADMIN_OWNER, address(ERA_CHAIN_ADMIN), abi.encodeCall(IChainAdmin.setUpgradeTimestamp, (31, 1_800_000_000)));
         OneTimeKeyOwner owner = OneTimeKeyOwner(CHAIN_ADMIN_OWNER.getOwners()[0]);
         assertTrue(owner.isKeyUsed(pool[owner][0]));
 
         bytes32 structHash = keccak256("anything");
-        (uint8 v, bytes32 r, bytes32 s) = sign(owner, 0, structHash);
+        bytes memory signature = sign(owner, 0, structHash);
         bytes32[] memory proof = KeyTree.proof(KeyTree.build(pool[owner]), 0);
-        vm.expectRevert(abi.encodeWithSelector(KeyAlreadyUsed.selector, pool[owner][0]));
-        owner.approve(structHash, v, r, s, proof);
+        vm.expectRevert(bytes("Key already used"));
+        owner.approve(structHash, signature, proof);
     }
 
-    function test_frontRunApprovals_doNoHarm() public {
+    function test_frontRunApprovals_DoNoHarm() public {
         bytes memory data = abi.encodeCall(IChainAdmin.setUpgradeTimestamp, (31, 1_800_000_000));
         (Call3[] memory calls, bytes memory signatures) =
             approvals(CHAIN_ADMIN_OWNER, safeTxStructHash(CHAIN_ADMIN_OWNER, address(ERA_CHAIN_ADMIN), data, CALL));
@@ -430,24 +389,22 @@ contract OneTimeKeyOwnerForkTest is Test {
         vm.stopPrank();
 
         // The executor's transaction skips the used keys and executes the transaction as signed.
-        MULTICALL3.aggregate3(
-            append(calls, execCall(CHAIN_ADMIN_OWNER, address(ERA_CHAIN_ADMIN), data, signatures, false))
-        );
+        MULTICALL3.aggregate3(append(calls, execCall(CHAIN_ADMIN_OWNER, address(ERA_CHAIN_ADMIN), data, signatures, false)));
         assertEq(ERA_CHAIN_ADMIN.protocolVersionToUpgradeTimestamp(31), 1_800_000_000);
     }
 
-    function test_RevertWhen_KeyNotInPool() public {
+    function test_keyOutsidePool_Reverts() public {
         OneTimeKeyOwner owner = OneTimeKeyOwner(CHAIN_ADMIN_OWNER.getOwners()[0]);
         bytes32 structHash = keccak256("anything");
         bytes32 hash = keccak256(abi.encodePacked(bytes2(0x1901), CHAIN_ADMIN_OWNER.domainSeparator(), structHash));
-        (address stranger, uint256 strangerKey) = makeAddrAndKey("stranger");
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(strangerKey, hash);
+        (, uint256 stranger) = makeAddrAndKey("stranger");
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(stranger, hash);
         bytes32[] memory proof = KeyTree.proof(KeyTree.build(pool[owner]), 0);
-        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, stranger));
-        owner.approve(structHash, v, r, s, proof);
+        vm.expectRevert(bytes("Key not in pool"));
+        owner.approve(structHash, abi.encodePacked(r, s, v), proof);
     }
 
-    function test_RevertWhen_SignatureIsForged() public {
+    function test_forgedSignature_CantBurnKey() public {
         // Anyone who knows a key's public key Q, e.g. from one signature, can pick a and b, set R = aG + bQ, r = R.x,
         // s = r / b and hash = a * r / b, and get a signature that recovers to the key for a hash nobody chose.
         // These values were made that way from the public key of `victim` alone.
@@ -461,21 +418,19 @@ contract OneTimeKeyOwnerForkTest is Test {
         address[] memory keys = new address[](1);
         keys[0] = victim;
         OneTimeKeyOwner owner = new OneTimeKeyOwner(CHAIN_ADMIN_OWNER, KeyTree.root(KeyTree.build(keys)));
-        bytes32 hash = keccak256(abi.encodePacked(bytes2(0x1901), CHAIN_ADMIN_OWNER.domainSeparator(), forgedHash));
-        vm.expectRevert(abi.encodeWithSelector(KeyNotInPool.selector, ecrecover(hash, 27, r, s)));
-        owner.approve(forgedHash, 27, r, s, new bytes32[](0));
+        vm.expectRevert(bytes("Key not in pool"));
+        owner.approve(forgedHash, abi.encodePacked(r, s, uint8(27)), new bytes32[](0));
         assertFalse(owner.isKeyUsed(victim));
     }
 
-    function test_failedExecution_stillBurnsKeys() public {
+    function test_failedExecution_StillBurnsKeys() public {
         // A Safe call that reverts: swapping an address that isn't an owner.
         bytes memory failing = abi.encodeCall(Safe.swapOwner, (SENTINEL, address(0xdead), address(0xbeef)));
         bytes32 hash = safeTxHash(CHAIN_ADMIN_OWNER, address(CHAIN_ADMIN_OWNER), failing, CALL);
         (Call3[] memory calls, bytes memory signatures) =
             approvals(CHAIN_ADMIN_OWNER, safeTxStructHash(CHAIN_ADMIN_OWNER, address(CHAIN_ADMIN_OWNER), failing, CALL));
-        Result[] memory results = MULTICALL3.aggregate3(
-            append(calls, execCall(CHAIN_ADMIN_OWNER, address(CHAIN_ADMIN_OWNER), failing, signatures, true))
-        );
+        Result[] memory results =
+            MULTICALL3.aggregate3(append(calls, execCall(CHAIN_ADMIN_OWNER, address(CHAIN_ADMIN_OWNER), failing, signatures, true)));
 
         assertFalse(results[results.length - 1].success, "execution failed");
         address[] memory approvers = firstOwners(CHAIN_ADMIN_OWNER);
@@ -486,16 +441,15 @@ contract OneTimeKeyOwnerForkTest is Test {
         }
     }
 
-    function test_securityCouncil_softFreezesInOneTransaction() public {
+    function test_securityCouncil_SoftFreezesInOneTransaction() public {
         uint256 validUntil = block.timestamp + 1 days;
-        (Call3[] memory calls, address[] memory members, bytes[] memory signatures) =
-            councilApprovals(softFreezeDigest(validUntil), 3);
+        (Call3[] memory calls, address[] memory members, bytes[] memory signatures) = councilApprovals(softFreezeDigest(validUntil), 3);
         bytes memory freeze = abi.encodeCall(ISecurityCouncil.softFreeze, (validUntil, members, signatures));
         MULTICALL3.aggregate3(append(calls, Call3(address(SECURITY_COUNCIL), false, freeze)));
         assertEq(PROTOCOL_UPGRADE_HANDLER.protocolFrozenUntil(), block.timestamp + 12 hours);
     }
 
-    function test_emergencyUpgradeBoard_executesInOneTransaction() public {
+    function test_emergencyUpgradeBoard_ExecutesInOneTransaction() public {
         Call[] memory upgradeCalls = new Call[](0);
         bytes32 salt = keccak256("one-time keys drill");
         bytes32 id = keccak256(abi.encode(UpgradeProposal(upgradeCalls, address(EMERGENCY_UPGRADE_BOARD), salt)));
@@ -511,19 +465,15 @@ contract OneTimeKeyOwnerForkTest is Test {
         );
 
         (Call3[] memory calls, address[] memory members, bytes[] memory signatures) = councilApprovals(councilDigest, 6);
-        (Call3[] memory foundationCalls, bytes memory foundationSignatures) =
-            approvals(ZK_FOUNDATION, messageStructHash(foundationDigest));
+        (Call3[] memory foundationCalls, bytes memory foundationSignatures) = approvals(ZK_FOUNDATION, messageStructHash(foundationDigest));
         bytes memory execute = abi.encodeCall(
-            IEmergencyUpgradeBoard.executeEmergencyUpgrade,
-            (upgradeCalls, salt, abi.encode(members, signatures), foundationSignatures)
+            IEmergencyUpgradeBoard.executeEmergencyUpgrade, (upgradeCalls, salt, abi.encode(members, signatures), foundationSignatures)
         );
-        MULTICALL3.aggregate3(
-            append(concat(calls, foundationCalls), Call3(address(EMERGENCY_UPGRADE_BOARD), false, execute))
-        );
+        MULTICALL3.aggregate3(append(concat(calls, foundationCalls), Call3(address(EMERGENCY_UPGRADE_BOARD), false, execute)));
         assertEq(PROTOCOL_UPGRADE_HANDLER.upgradeState(id), 6, "upgrade done");
     }
 
-    function test_RevertWhen_SignaturesAreNotSubmitted() public {
+    function test_unsubmittedSignatures_DontCount() public {
         Safe member = Safe(SECURITY_COUNCIL.members(0));
         bytes32 digest = softFreezeDigest(block.timestamp + 1 days);
         address[] memory approvers = sorted(firstOwners(member));
@@ -536,9 +486,7 @@ contract OneTimeKeyOwnerForkTest is Test {
         bytes memory staticPart;
         bytes memory dynamicPart;
         for (uint256 i = 0; i < approvers.length; ++i) {
-            staticPart = abi.encodePacked(
-                staticPart, uint256(uint160(approvers[i])), approvers.length * 65 + dynamicPart.length, uint8(0)
-            );
+            staticPart = abi.encodePacked(staticPart, uint256(uint160(approvers[i])), approvers.length * 65 + dynamicPart.length, uint8(0));
             dynamicPart = abi.encodePacked(dynamicPart, uint256(0));
         }
         vm.expectRevert();
