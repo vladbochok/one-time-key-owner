@@ -9,7 +9,7 @@ An Ethereum address hides its public key until the key signs. An attacker who ca
 ## How it works
 
 1. Each signer derives a pool of keys on a hardware wallet and publishes the Merkle root of their addresses (see [Making a pool](#making-a-pool)).
-2. Anyone deploys `OneTimeKeyOwner(safe, root)` for that signer and Safe.
+2. Anyone calls `OneTimeKeyOwnerFactory.deploy(safe, root)` for that signer and Safe. The address is known in advance from `computeAddress(safe, root)`, so the owner swap can be prepared before the deployment.
 3. The Safe swaps the signer's address for that contract, in an ordinary owner swap signed by today's owners in Safe{Wallet}. Nothing else changes: same Safe version, threshold and fallback handler, and no guard.
 4. For each Safe transaction, every signer signs its hash with their next unused key, as EIP-712 typed data. That is the same hash Safe{Wallet} shows and signers check today. They send the signature and the key's Merkle proof to whoever executes.
 5. The executor submits everything in one transaction, for example with Multicall3's `aggregate3`:
@@ -56,6 +56,15 @@ The public key and chain code reveal every key's public key, so they must not re
 - Each owner contract serves one Safe. Give each Safe its own pool, for example a separate derivation range, so no key sits in two pools.
 - Make the pool on an offline machine, and never open its account in wallet apps. Any software on a machine the unlocked device is plugged into can read the pool's public keys.
 - Keep the Safe free of modules, which act without owners, and monitor changes to owners, modules and the guard.
+- Check that each owner contract is genuine: `factory.computeAddress(owner.SAFE(), owner.KEYS_ROOT())` returns its address only if the factory deployed it, with the reviewed code.
+
+## Deploying the factory
+
+The factory is deployed once per chain:
+
+```sh
+forge create src/OneTimeKeyOwnerFactory.sol:OneTimeKeyOwnerFactory --rpc-url <node> --ledger --broadcast
+```
 
 ## Cost
 

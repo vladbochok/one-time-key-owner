@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {ISafe, OneTimeKeyOwner} from "../src/OneTimeKeyOwner.sol";
+import {OneTimeKeyOwnerFactory} from "../src/OneTimeKeyOwnerFactory.sol";
 import {KeyTree} from "./KeyTree.sol";
 
 interface Safe is ISafe {
@@ -115,6 +116,7 @@ contract OneTimeKeyOwnerForkTest is Test {
     Safe internal constant CHAIN_ADMIN_OWNER = Safe(0x4e4943346848c4867F81dFb37c4cA9C5715A7828);
     IChainAdmin internal constant ERA_CHAIN_ADMIN = IChainAdmin(0x2cf3bD6a9056b39999F3883955E183F655345063);
 
+    OneTimeKeyOwnerFactory internal factory;
     mapping(OneTimeKeyOwner => address[]) internal pool;
     mapping(OneTimeKeyOwner => uint256[]) internal privateKeys;
     mapping(OneTimeKeyOwner => uint256) internal nextKey;
@@ -129,6 +131,7 @@ contract OneTimeKeyOwnerForkTest is Test {
             return;
         }
         vm.createSelectFork(rpc, FORK_BLOCK);
+        factory = new OneTimeKeyOwnerFactory();
         Safe[] memory safes = governanceSafes();
         for (uint256 i = 0; i < safes.length; ++i) {
             migrate(safes[i]);
@@ -144,7 +147,7 @@ contract OneTimeKeyOwnerForkTest is Test {
         for (uint256 i = 0; i < POOL_SIZE; ++i) {
             (keys[i], secrets[i]) = makeAddrAndKey(string.concat(label, "/key", vm.toString(i)));
         }
-        owner = new OneTimeKeyOwner(safe, KeyTree.root(KeyTree.build(keys)));
+        owner = factory.deploy(safe, KeyTree.root(KeyTree.build(keys)));
         pool[owner] = keys;
         privateKeys[owner] = secrets;
     }
